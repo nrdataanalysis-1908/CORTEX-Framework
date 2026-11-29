@@ -62,7 +62,7 @@ def test_answer_returns_verifiable_document_and_chunk_references(retrieval, monk
     monkeypatch.setattr(
         rag,
         "_call_openai",
-        lambda operation, call: _mock_model(operation, call, "O prazo é de 15 dias [E1]."),
+        lambda operation, call, **kwargs: _mock_model(operation, call, "O prazo é de 15 dias [E1]."),
     )
 
     result = rag.answer_question("Qual é o prazo?")
@@ -89,7 +89,7 @@ def test_answer_flags_unknown_citation_ids(retrieval, monkeypatch):
     monkeypatch.setattr(
         rag,
         "_call_openai",
-        lambda operation, call: _mock_model(operation, call, "O prazo é de 15 dias [E99]."),
+        lambda operation, call, **kwargs: _mock_model(operation, call, "O prazo é de 15 dias [E99]."),
     )
 
     result = rag.answer_question("Qual é o prazo?")
@@ -104,7 +104,7 @@ def test_answer_reports_retrieved_but_uncited_evidence(retrieval, monkeypatch):
     monkeypatch.setattr(
         rag,
         "_call_openai",
-        lambda operation, call: _mock_model(operation, call, "O prazo é de 15 dias."),
+        lambda operation, call, **kwargs: _mock_model(operation, call, "O prazo é de 15 dias."),
     )
 
     result = rag.answer_question("Qual é o prazo?")
