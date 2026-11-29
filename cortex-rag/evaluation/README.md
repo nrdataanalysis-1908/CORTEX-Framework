@@ -59,7 +59,7 @@ O endpoint `POST /ask` executa uma segunda chamada ao modelo como avaliador (`LL
 
 O módulo `evaluation.groundedness.validate_groundedness_result` valida o JSON, rejeita referências a evidências inexistentes e exige ao menos uma evidência para afirmações marcadas como `supported`. O resultado agregado é `grounded`, `unsupported`, `contradicted`, `inconclusive` ou `not_evaluated`. Falhas do juiz são isoladas: a resposta RAG é preservada e `groundedness` recebe `evaluation_error`.
 
-A avaliação automática é uma estimativa produzida por outro LLM, não uma prova de factualidade. Ela pode reproduzir vieses ou erros do modelo; casos de maior impacto exigem revisão humana. A resposta da API inclui `groundedness_method` e `groundedness_disclaimer` para explicitar o método e sua limitação.
+A avaliação automática é uma estimativa produzida por outro LLM, não uma prova de factualidade. Ela pode reproduzir vieses ou erros do modelo; casos de maior impacto exigem revisão humana. O juiz possui circuit breaker e bulkhead próprios, separados dos recursos da geração RAG, para que falhas ou saturação da avaliação não abram o circuito nem consumam a capacidade concorrente reservada à geração. Ajuste `GROUNDEDNESS_MAX_CONCURRENCY` para dimensionar sua concorrência independentemente de `CHAT_MAX_CONCURRENCY`; as métricas ficam disponíveis em `GET /metrics`, no objeto `groundedness_evaluator`. A resposta da API inclui `groundedness_method` e `groundedness_disclaimer` para explicitar o método e sua limitação.
 
 ## Avaliação humana da qualidade da resposta
 
