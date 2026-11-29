@@ -3,7 +3,7 @@ import pytest
 
 from openai import APIStatusError
 
-from app import resilience
+from app import resilience, rag
 
 
 class TemporaryFailure(Exception):
@@ -401,3 +401,38 @@ def test_bulkhead_slot_is_released_before_retry_backoff(monkeypatch):
     assert calls == 2
     assert during_backoff == ["other request admitted"]
     assert bulkhead.snapshot()["in_flight"] == 0
+
+
+
+def test_groundedness_failure_does_not_open_primary_upstream_circuit(monkeypatch):
+    judge_breaker = resilience.CircuitBreaker(
+        failure_threshold=1, recovery_timeout_seconds=10
+    )
+    primary_breaker = resilience.CircuitBreaker(
+        failure_threshold=1, recovery_timeout_seconds=10
+    )
+    judge_bulkhead = resilience.Bulkhead("groundedness", max_concurrency=1)
+    primary_chat_bulkhead = resilience.Bulkhead("chat", max_concurrency=1)
+
+    monkeypatch.setattr(rag, "groundedness_circuit_breaker", judge_breaker)
+    monkeypatch.setattr(rag, "upstream_circuit_breaker", primary_breaker)
+    monkeypatch.setattr(rag, "groundedness_bulkhead", judge_bulkhead)
+    monkeypatch.setattr(rag, "chat_bulkhead", primary_chat_bulkhead)
+    monkeypatch.setattr(rag, "retry_call", lambda operation, call, **kwargs: call())
+    monkeypatch.setattr(
+        rag, "is_retryable_openai_error", lambda error: isinstance(error, RuntimeError)
+    )
+
+    with pytest.raises(RuntimeError, match="judge unavailable"):
+        rag._call_openai(
+            "chat.completions.groundedness",
+            lambda: (_ for _ in ()).throw(RuntimeError("judge unavailable")),
+            isolated=True,
+        )
+
+    assert judge_breaker.snapshot()["state"] == resilience.CircuitBreaker.OPEN
+    assert primary_breaker.snapshot()["state"] == resilience.CircuitBreaker.CLOSED
+    assert rag._call_openai(
+        "chat.completions.create", lambda: "primary generation available"
+    ) == "primary generation available"
+    assert judge_bulkhead is not primary_chat_bulkhead
