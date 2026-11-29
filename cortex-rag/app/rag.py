@@ -15,6 +15,7 @@ from app.observability import (
 )
 from app.pdf_isolation import extract_validated_text_isolated
 from evaluation.groundedness import validate_groundedness_result
+from app.tracing import set_span_attribute, traced_operation
 from app.resilience import (
     is_retryable_openai_error,
     BulkheadFullError,
@@ -76,7 +77,9 @@ def extract_text(filename: str, data: bytes, content_type: str | None = None) ->
     return text
 
 
+@traced_operation("cortex.rag.embedding")
 def embed(texts: list[str]) -> list[list[float]]:
+    set_span_attribute("cortex.embedding.input_count", len(texts))
     response = _call_openai(
         "embeddings.create",
         lambda: client.embeddings.create(
@@ -88,11 +91,14 @@ def embed(texts: list[str]) -> list[list[float]]:
     return [item.embedding for item in response.data]
 
 
+@traced_operation("cortex.rag.ingest")
 def ingest(filename: str, data: bytes, content_type: str | None = None) -> dict:
+    set_span_attribute("cortex.ingest.payload_bytes", len(data))
     text, safe_filename = extract_validated_text_isolated(filename, data, content_type)
     chunks = split_text(text, settings.chunk_size, settings.chunk_overlap)
     if not chunks:
         raise ValueError("Nenhum texto extraível foi encontrado no arquivo.")
+    set_span_attribute("cortex.ingest.chunk_count", len(chunks))
 
     digest = hashlib.sha256(data).hexdigest()
     # Serialize identical payloads across API workers/processes. The transaction-scoped
@@ -106,6 +112,7 @@ def ingest(filename: str, data: bytes, content_type: str | None = None) -> dict:
             "SELECT id FROM rag_documents WHERE content_sha256 = %s", (digest,)
         ).fetchone()
         if existing:
+            set_span_attribute("cortex.ingest.status", "already_exists")
             return {"document_id": existing[0], "chunks": 0, "status": "already_exists"}
 
         # Keep the per-digest lock until both document metadata and all chunks commit.
@@ -130,6 +137,7 @@ def ingest(filename: str, data: bytes, content_type: str | None = None) -> dict:
                     for i, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
                 ],
             )
+    set_span_attribute("cortex.ingest.status", "ingested")
     return {"document_id": document_id, "chunks": len(chunks), "status": "ingested"}
 
 
@@ -154,8 +162,11 @@ def _citation_metadata(answer: str, evidence_ids: set[str]) -> dict:
 
 
 
+@traced_operation("cortex.rag.groundedness")
 def _evaluate_groundedness(answer: str, evidence: list[dict]) -> dict:
     """Ask a separate judge to assess each atomic answer claim against evidence."""
+    set_span_attribute("cortex.groundedness.enabled", settings.groundedness_enabled)
+    set_span_attribute("cortex.groundedness.evidence_count", len(evidence))
     if not settings.groundedness_enabled:
         return {
             "groundedness": "not_evaluated",
@@ -217,6 +228,8 @@ def _evaluate_groundedness(answer: str, evidence: list[dict]) -> dict:
         )
         raw = completion.choices[0].message.content or ""
         result = validate_groundedness_result(json.loads(raw), evidence_ids)
+        set_span_attribute("cortex.groundedness.claim_count", result["claim_count"])
+        set_span_attribute("cortex.groundedness.status", result["status"])
         return {
             "groundedness": result["status"],
             "groundedness_claims": result["claims"],
@@ -225,6 +238,8 @@ def _evaluate_groundedness(answer: str, evidence: list[dict]) -> dict:
             "groundedness_disclaimer": result["disclaimer"],
         }
     except Exception as exc:
+        set_span_attribute("cortex.groundedness.status", "evaluation_error")
+        set_span_attribute("cortex.groundedness.error_type", type(exc).__name__)
         # Evaluation is advisory: judge/provider/format failures must not fail /ask.
         return {
             "groundedness": "evaluation_error",
@@ -241,8 +256,9 @@ def _evaluate_groundedness(answer: str, evidence: list[dict]) -> dict:
         }
 
 
-def answer_question(question: str) -> dict:
-    query_vector = embed([question])[0]
+@traced_operation("cortex.rag.retrieval")
+def _retrieve_evidence(query_vector: list[float]) -> list[dict]:
+    rows = []
     with connect() as conn:
         rows = conn.execute(
             """SELECT d.id, c.id, d.filename, c.chunk_index, c.content,
@@ -253,22 +269,6 @@ def answer_question(question: str) -> dict:
                LIMIT %s""",
             (query_vector, query_vector, settings.top_k),
         ).fetchall()
-
-    if not rows or rows[0][5] < MIN_EVIDENCE_SIMILARITY:
-        return {
-            "answer": "Não encontrei evidências suficientes nos documentos disponíveis.",
-            "sources": [],
-            "evidence": [],
-            "citation_ids": [],
-            "unresolved_citation_ids": [],
-            "evidence_retrieved": False,
-            "evidence_status": "insufficient",
-            "groundedness": "not_evaluated",
-            "groundedness_claims": [],
-            "groundedness_summary": {"supported": 0, "unsupported": 0, "contradicted": 0, "unverifiable": 0},
-            "groundedness_method": "llm_judge",
-            "groundedness_disclaimer": "No evidence was retrieved; claim evaluation was not run.",
-        }
 
     evidence = [
         {
@@ -281,15 +281,16 @@ def answer_question(question: str) -> dict:
             "text": row[4],
         }
         for index, row in enumerate(rows, start=1)
+        if row[5] >= MIN_EVIDENCE_SIMILARITY
     ]
-    evidence_ids = {item["evidence_id"] for item in evidence}
-    context = "\n\n".join(
-        f"[{item['evidence_id']} | documento: {item['filename']} | "
-        f"document_id: {item['document_id']} | chunk_id: {item['chunk_id']} | "
-        f"chunk_index: {item['chunk_index']} | similaridade: {item['similarity']:.3f}]\n"
-        f"{item['text']}"
-        for item in evidence
-    )
+    set_span_attribute("cortex.retrieval.top_k", settings.top_k)
+    set_span_attribute("cortex.retrieval.evidence_count", len(evidence))
+    set_span_attribute("cortex.retrieval.sufficient_evidence", bool(evidence))
+    return evidence
+
+
+@traced_operation("cortex.rag.generation")
+def _generate_answer(question: str, context: str) -> str:
     completion = _call_openai(
         "chat.completions.create",
         lambda: client.chat.completions.create(
@@ -314,9 +315,43 @@ def answer_question(question: str) -> dict:
             ],
         ),
     )
-    answer = completion.choices[0].message.content or ""
+    return completion.choices[0].message.content or ""
+
+
+@traced_operation("cortex.rag.answer")
+def answer_question(question: str) -> dict:
+    query_vector = embed([question])[0]
+    evidence = _retrieve_evidence(query_vector)
+
+    if not evidence:
+        set_span_attribute("cortex.answer.status", "insufficient_evidence")
+        return {
+            "answer": "Não encontrei evidências suficientes nos documentos disponíveis.",
+            "sources": [],
+            "evidence": [],
+            "citation_ids": [],
+            "unresolved_citation_ids": [],
+            "evidence_retrieved": False,
+            "evidence_status": "insufficient",
+            "groundedness": "not_evaluated",
+            "groundedness_claims": [],
+            "groundedness_summary": {"supported": 0, "unsupported": 0, "contradicted": 0, "unverifiable": 0},
+            "groundedness_method": "llm_judge",
+            "groundedness_disclaimer": "No evidence was retrieved; claim evaluation was not run.",
+        }
+
+    evidence_ids = {item["evidence_id"] for item in evidence}
+    context = "\n\n".join(
+        f"[{item['evidence_id']} | documento: {item['filename']} | "
+        f"document_id: {item['document_id']} | chunk_id: {item['chunk_id']} | "
+        f"chunk_index: {item['chunk_index']} | similaridade: {item['similarity']:.3f}]\n"
+        f"{item['text']}"
+        for item in evidence
+    )
+    answer = _generate_answer(question, context)
     citation_metadata = _citation_metadata(answer, evidence_ids)
     groundedness_metadata = _evaluate_groundedness(answer, evidence)
+    set_span_attribute("cortex.answer.status", "generated")
     return {
         "answer": answer,
         "sources": [
