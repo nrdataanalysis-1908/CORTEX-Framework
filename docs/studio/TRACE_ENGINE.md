@@ -8,7 +8,7 @@ FastAPI, database clients, and future workers can share trace context.
 
 ## Current implementation
 
-- FastAPI server spans are created through OpenTelemetry instrumentation.
+- FastAPI server spans are created through OpenTelemetry instrumentation.\n- Semantic CORTEX spans distinguish `cortex.rag.ingest`, `cortex.rag.embedding`,\n  `cortex.rag.answer`, `cortex.rag.retrieval`, `cortex.rag.generation`, and\n  `cortex.rag.groundedness` operations.\n- Explicit attributes are limited to bounded operational metadata such as item\n  counts, evidence sufficiency, and operation status; function arguments are\n  never copied into spans.
 - HTTPX client spans capture outbound HTTP operations without recording request
   or response bodies by default.
 - Psycopg instrumentation creates database client spans.
