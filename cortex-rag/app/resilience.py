@@ -254,3 +254,12 @@ embedding_bulkhead = Bulkhead(
 chat_bulkhead = Bulkhead(
     "chat", settings.chat_max_concurrency
 )
+
+# The optional LLM judge has independent capacity and failure isolation.
+groundedness_bulkhead = Bulkhead(
+    "groundedness", settings.groundedness_max_concurrency
+)
+groundedness_circuit_breaker = CircuitBreaker(
+    failure_threshold=settings.circuit_breaker_failure_threshold,
+    recovery_timeout_seconds=settings.circuit_breaker_recovery_timeout_seconds,
+)
