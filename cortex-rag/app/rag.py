@@ -270,19 +270,21 @@ def _retrieve_evidence(query_vector: list[float]) -> list[dict]:
             (query_vector, query_vector, settings.top_k),
         ).fetchall()
 
-    evidence = [
-        {
-            "evidence_id": f"E{index}",
-            "document_id": row[0],
-            "chunk_id": row[1],
-            "filename": row[2],
-            "chunk_index": row[3],
-            "similarity": round(float(row[5]), 4),
-            "text": row[4],
-        }
-        for index, row in enumerate(rows, start=1)
-        if row[5] >= MIN_EVIDENCE_SIMILARITY
-    ]
+    if not rows or rows[0][5] < MIN_EVIDENCE_SIMILARITY:
+        evidence = []
+    else:
+        evidence = [
+            {
+                "evidence_id": f"E{index}",
+                "document_id": row[0],
+                "chunk_id": row[1],
+                "filename": row[2],
+                "chunk_index": row[3],
+                "similarity": round(float(row[5]), 4),
+                "text": row[4],
+            }
+            for index, row in enumerate(rows, start=1)
+        ]
     set_span_attribute("cortex.retrieval.top_k", settings.top_k)
     set_span_attribute("cortex.retrieval.evidence_count", len(evidence))
     set_span_attribute("cortex.retrieval.sufficient_evidence", bool(evidence))
