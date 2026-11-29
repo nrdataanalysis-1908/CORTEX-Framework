@@ -81,7 +81,13 @@ def metrics_snapshot() -> dict:
         index = max(0, min(len(values) - 1, int((len(values) * quantile) + 0.999999) - 1))
         return round(values[index], 3)
 
-    from app.resilience import chat_bulkhead, embedding_bulkhead, upstream_circuit_breaker
+    from app.resilience import (
+        chat_bulkhead,
+        embedding_bulkhead,
+        groundedness_bulkhead,
+        groundedness_circuit_breaker,
+        upstream_circuit_breaker,
+    )
 
     return {
         "scope": "process_local",
@@ -99,6 +105,10 @@ def metrics_snapshot() -> dict:
         "upstream_bulkheads": {
             "embeddings": embedding_bulkhead.snapshot(),
             "chat": chat_bulkhead.snapshot(),
+        },
+        "groundedness_evaluator": {
+            "circuit_breaker": groundedness_circuit_breaker.snapshot(),
+            "bulkhead": groundedness_bulkhead.snapshot(),
         },
         "note": "Métricas em memória do processo; reiniciam com a aplicação e não substituem monitoramento distribuído.",
     }
