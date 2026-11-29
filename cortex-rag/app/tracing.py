@@ -3,6 +3,8 @@
 Export is opt-in: without an OTLP endpoint, spans are not sent externally.
 """
 import os
+from functools import wraps
+from typing import Any, Callable, TypeVar
 
 from fastapi import FastAPI
 from opentelemetry import trace
@@ -48,3 +50,33 @@ def configure_tracing(app: FastAPI) -> None:
     FastAPIInstrumentor.instrument_app(app)
     HTTPXClientInstrumentor().instrument()
     PsycopgInstrumentor().instrument()
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def traced_operation(name: str):
+    """Create a stable semantic span without recording function arguments."""
+    if not name.startswith("cortex."):
+        raise ValueError("CORTEX operation spans must use the cortex. namespace.")
+
+    def decorate(function: F) -> F:
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            tracer = trace.get_tracer("cortex.rag")
+            with tracer.start_as_current_span(name) as span:
+                span.set_attribute("cortex.operation", name)
+                return function(*args, **kwargs)
+
+        return wrapped  # type: ignore[return-value]
+
+    return decorate
+
+
+def set_span_attribute(name: str, value: str | bool | int | float) -> None:
+    """Set one explicitly selected, low-cardinality operational attribute."""
+    if not name.startswith("cortex."):
+        raise ValueError("CORTEX span attributes must use the cortex. namespace.")
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute(name, value)
