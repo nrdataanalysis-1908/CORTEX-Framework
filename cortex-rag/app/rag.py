@@ -22,6 +22,8 @@ from app.resilience import (
     upstream_circuit_breaker,
     embedding_bulkhead,
     chat_bulkhead,
+    groundedness_bulkhead,
+    groundedness_circuit_breaker,
 )
 
 _CITATION_RE = re.compile(r"\[E([1-9][0-9]*)\]")
@@ -36,8 +38,13 @@ client = OpenAI(
 )
 
 
-def _call_openai(operation: str, call):
-    bulkhead = embedding_bulkhead if operation.startswith("embeddings.") else chat_bulkhead
+def _call_openai(operation: str, call, *, isolated: bool = False):
+    if isolated:
+        bulkhead = groundedness_bulkhead
+        circuit_breaker = groundedness_circuit_breaker
+    else:
+        bulkhead = embedding_bulkhead if operation.startswith("embeddings.") else chat_bulkhead
+        circuit_breaker = upstream_circuit_breaker
 
     def execute_attempt():
         # Acquire capacity only for the network attempt, never during retry backoff.
@@ -57,7 +64,7 @@ def _call_openai(operation: str, call):
             on_permanent_failure=record_permanent_failure,
         )
 
-    return upstream_circuit_breaker.call(
+    return circuit_breaker.call(
         execute_with_retry,
         is_failure=is_retryable_openai_error,
         is_ignored=lambda error: isinstance(error, BulkheadFullError),
@@ -206,6 +213,7 @@ def _evaluate_groundedness(answer: str, evidence: list[dict]) -> dict:
                     },
                 ],
             ),
+            isolated=True,
         )
         raw = completion.choices[0].message.content or ""
         result = validate_groundedness_result(json.loads(raw), evidence_ids)
