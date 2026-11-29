@@ -12,3 +12,31 @@ def test_tracer_provider_has_service_identity_without_exporter(monkeypatch):
 
     assert provider.resource.attributes["service.name"] == "cortex-rag"
     assert provider.resource.attributes["service.version"] == "test"
+
+
+
+def test_semantic_operation_span_uses_safe_metadata_only(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from app.tracing import traced_operation
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr("app.tracing.trace.get_tracer", provider.get_tracer)
+
+    @traced_operation("cortex.rag.test_operation")
+    def operation(secret_prompt):
+        return len(secret_prompt)
+
+    assert operation("private user content") == len("private user content")
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    span = spans[0]
+    assert span.name == "cortex.rag.test_operation"
+    assert span.attributes["cortex.operation"] == "cortex.rag.test_operation"
+    assert "private user content" not in str(span.attributes)
+    provider.shutdown()
