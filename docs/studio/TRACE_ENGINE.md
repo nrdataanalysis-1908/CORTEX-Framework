@@ -18,6 +18,11 @@ FastAPI, database clients, and future workers can share trace context.
 - Explicit attributes are limited to bounded operational metadata such as item
   counts, evidence sufficiency, and operation status; function arguments are
   never copied into spans.
+- W3C Trace Context can be injected into transport carriers and attached by
+  downstream workers with `inject_trace_context`,
+  `attach_trace_context`, and `detach_trace_context`.
+- The propagation helper uses the W3C trace-context propagator explicitly;
+  it does not propagate baggage or application payloads.
 - Resource attributes identify the service as `cortex-rag` and expose the
   running API version.
 - Export is opt-in. Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP
@@ -33,6 +38,20 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 
 Without an endpoint, instrumentation creates SDK spans but does not persist or
 export them.
+
+## W3C context across process boundaries
+
+Before dispatching work to a queue or another service, call
+`inject_trace_context(carrier)` and send the returned carrier with the task.
+At the receiving side, call `attach_trace_context(carrier)`, execute the
+operation, and always call `detach_trace_context(token)` in a `finally`
+block. This restores the previous execution context and prevents trace context
+from leaking between reused worker threads.
+
+The helpers currently propagate only `traceparent` and `tracestate`.
+They intentionally do not forward baggage, prompts, document contents,
+credentials, or request bodies. Do not treat trace context as authentication
+or authorization.
 
 ## Data protection
 
