@@ -3,7 +3,13 @@ import pytest
 
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 
-from app.tracing import build_trace_sampler, build_tracer_provider
+from app.tracing import (
+    attach_trace_context,
+    build_trace_sampler,
+    build_tracer_provider,
+    detach_trace_context,
+    inject_trace_context,
+)
 
 
 def test_tracer_provider_has_service_identity_without_exporter(monkeypatch):
@@ -61,3 +67,44 @@ def test_semantic_operation_span_uses_safe_metadata_only(monkeypatch):
     assert span.attributes["cortex.operation"] == "cortex.rag.test_operation"
     assert "private user content" not in str(span.attributes)
     provider.shutdown()
+
+
+def test_w3c_trace_context_propagates_parent_and_restores_context():
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("cortex.tests")
+
+    with tracer.start_as_current_span("upstream") as upstream:
+        carrier = inject_trace_context()
+
+    assert "traceparent" in carrier
+    assert "tracestate" not in carrier or carrier["tracestate"] == ""
+
+    token = attach_trace_context(carrier)
+    try:
+        with tracer.start_as_current_span("downstream"):
+            pass
+    finally:
+        detach_trace_context(token)
+
+    spans = {span.name: span for span in exporter.get_finished_spans()}
+    downstream = spans["downstream"]
+    assert downstream.context.trace_id == upstream.context.trace_id
+    assert downstream.parent.span_id == upstream.context.span_id
+    provider.shutdown()
+
+
+def test_w3c_trace_context_does_not_propagate_baggage_or_payload():
+    carrier = {"authorization": "secret-token", "payload": "private document text"}
+
+    result = inject_trace_context(carrier)
+
+    assert result["authorization"] == "secret-token"
+    assert result["payload"] == "private document text"
+    assert "baggage" not in result
+    assert "private document text" not in result.get("traceparent", "")
