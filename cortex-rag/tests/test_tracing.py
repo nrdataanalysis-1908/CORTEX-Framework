@@ -1,6 +1,9 @@
 from fastapi import FastAPI
+import pytest
 
-from app.tracing import build_tracer_provider
+from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
+
+from app.tracing import build_trace_sampler, build_tracer_provider
 
 
 def test_tracer_provider_has_service_identity_without_exporter(monkeypatch):
@@ -12,7 +15,25 @@ def test_tracer_provider_has_service_identity_without_exporter(monkeypatch):
 
     assert provider.resource.attributes["service.name"] == "cortex-rag"
     assert provider.resource.attributes["service.version"] == "test"
+    assert isinstance(provider.sampler, ParentBased)
 
+
+@pytest.mark.parametrize("ratio", ["0", "0.25", "1"])
+def test_trace_sampler_accepts_valid_ratio(monkeypatch, ratio):
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", ratio)
+
+    sampler = build_trace_sampler()
+
+    assert isinstance(sampler, ParentBased)
+    assert isinstance(sampler._root, TraceIdRatioBased)
+
+
+@pytest.mark.parametrize("ratio", ["-0.1", "1.1", "invalid"])
+def test_trace_sampler_rejects_invalid_ratio(monkeypatch, ratio):
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", ratio)
+
+    with pytest.raises(ValueError, match="OTEL_TRACES_SAMPLER_ARG"):
+        build_trace_sampler()
 
 
 def test_semantic_operation_span_uses_safe_metadata_only(monkeypatch):
