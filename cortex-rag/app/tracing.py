@@ -3,6 +3,8 @@
 Export is opt-in: without an OTLP endpoint, spans are not sent externally.
 """
 import os
+from functools import wraps
+from typing import Any, Callable, TypeVar
 
 from fastapi import FastAPI
 from opentelemetry import trace
@@ -12,15 +14,29 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+
+def build_trace_sampler():
+    """Build a parent-based sampler with a validated root sampling ratio."""
+    raw_ratio = os.getenv("OTEL_TRACES_SAMPLER_ARG", "1.0")
+    try:
+        ratio = float(raw_ratio)
+    except ValueError as exc:
+        raise ValueError("OTEL_TRACES_SAMPLER_ARG must be a number between 0 and 1.") from exc
+    if not 0.0 <= ratio <= 1.0:
+        raise ValueError("OTEL_TRACES_SAMPLER_ARG must be between 0 and 1.")
+    return ParentBased(root=TraceIdRatioBased(ratio))
 
 
 def build_tracer_provider(
     app: FastAPI,
     endpoint: str | None = None,
 ) -> TracerProvider:
-    """Build a provider with bounded service identity and optional OTLP export."""
+    """Build a provider with bounded service identity, sampling, and optional OTLP export."""
     provider = TracerProvider(
+        sampler=build_trace_sampler(),
         resource=Resource.create(
             {
                 "service.name": os.getenv("OTEL_SERVICE_NAME", "cortex-rag"),
@@ -48,3 +64,33 @@ def configure_tracing(app: FastAPI) -> None:
     FastAPIInstrumentor.instrument_app(app)
     HTTPXClientInstrumentor().instrument()
     PsycopgInstrumentor().instrument()
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def traced_operation(name: str):
+    """Create a stable semantic span without recording function arguments."""
+    if not name.startswith("cortex."):
+        raise ValueError("CORTEX operation spans must use the cortex. namespace.")
+
+    def decorate(function: F) -> F:
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            tracer = trace.get_tracer("cortex.rag")
+            with tracer.start_as_current_span(name) as span:
+                span.set_attribute("cortex.operation", name)
+                return function(*args, **kwargs)
+
+        return wrapped  # type: ignore[return-value]
+
+    return decorate
+
+
+def set_span_attribute(name: str, value: str | bool | int | float) -> None:
+    """Set one explicitly selected, low-cardinality operational attribute."""
+    if not name.startswith("cortex."):
+        raise ValueError("CORTEX span attributes must use the cortex. namespace.")
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute(name, value)
