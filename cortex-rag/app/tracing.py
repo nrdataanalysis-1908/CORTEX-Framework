@@ -4,10 +4,11 @@ Export is opt-in: without an OTLP endpoint, spans are not sent externally.
 """
 import os
 from functools import wraps
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Mapping, MutableMapping, TypeVar
 
 from fastapi import FastAPI
 from opentelemetry import trace
+from opentelemetry.context import attach, detach
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
@@ -16,6 +17,10 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+
+_W3C_TRACE_CONTEXT = TraceContextTextMapPropagator()
 
 
 def build_trace_sampler():
@@ -94,3 +99,26 @@ def set_span_attribute(name: str, value: str | bool | int | float) -> None:
     span = trace.get_current_span()
     if span.is_recording():
         span.set_attribute(name, value)
+
+
+def inject_trace_context(
+    carrier: MutableMapping[str, str] | None = None,
+) -> MutableMapping[str, str]:
+    """Inject W3C trace context into a transport carrier.
+
+    Only traceparent and tracestate are propagated; baggage and application
+    payloads are deliberately excluded.
+    """
+    target = carrier if carrier is not None else {}
+    _W3C_TRACE_CONTEXT.inject(target)
+    return target
+
+
+def attach_trace_context(carrier: Mapping[str, str]):
+    """Attach a remote W3C parent context and return its detach token."""
+    return attach(_W3C_TRACE_CONTEXT.extract(carrier))
+
+
+def detach_trace_context(token) -> None:
+    """Restore the previous execution context after a remote operation."""
+    detach(token)
