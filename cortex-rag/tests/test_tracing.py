@@ -104,7 +104,7 @@ def test_w3c_trace_context_does_not_propagate_baggage_or_payload():
 
     result = inject_trace_context(carrier)
 
-    assert result["authorization"] == "secret-token"
-    assert result["payload"] == "private document text"
+    assert set(result) <= {"traceparent", "tracestate"}
+    assert "authorization" not in result
+    assert "payload" not in result
     assert "baggage" not in result
-    assert "private document text" not in result.get("traceparent", "")
