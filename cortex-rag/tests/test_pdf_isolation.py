@@ -166,7 +166,7 @@ def test_pdf_worker_receives_only_w3c_trace_context(monkeypatch):
         "sample.pdf", b"%PDF-test", "application/pdf"
     ) == ("extracted", "sample.pdf")
 
-    metadata = json.loads(child.payload.split(b"\\n", 1)[0])
+    metadata = json.loads(child.payload.split(b"\n", 1)[0])
     assert metadata["trace_context"] == carrier
     assert set(metadata["trace_context"]) <= {"traceparent", "tracestate"}
     assert "baggage" not in metadata["trace_context"]
