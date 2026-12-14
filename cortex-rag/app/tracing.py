@@ -49,14 +49,18 @@ def build_tracer_provider(
             }
         )
     )
-    export_endpoint = endpoint or os.getenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-    ) or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    signal_endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    export_endpoint = endpoint or signal_endpoint or os.getenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
     if export_endpoint:
-        if export_endpoint.rstrip("/").endswith("/v1/traces"):
-            resolved_endpoint = export_endpoint
-        else:
-            resolved_endpoint = f"{export_endpoint.rstrip('/')}/v1/traces"
+        # Signal-specific and explicit endpoints are already fully qualified;
+        # only the generic OTLP endpoint receives the traces path suffix.
+        resolved_endpoint = (
+            export_endpoint
+            if endpoint or signal_endpoint
+            else f"{export_endpoint.rstrip('/')}/v1/traces"
+        )
         provider.add_span_processor(
             BatchSpanProcessor(OTLPSpanExporter(endpoint=resolved_endpoint))
         )
@@ -82,13 +86,12 @@ def configure_worker_tracing() -> TracerProvider:
             }
         ),
     )
-    export_endpoint = os.getenv(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-    ) or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    signal_endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    export_endpoint = signal_endpoint or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
     if export_endpoint:
         resolved_endpoint = (
             export_endpoint
-            if export_endpoint.rstrip("/").endswith("/v1/traces")
+            if signal_endpoint
             else f"{export_endpoint.rstrip('/')}/v1/traces"
         )
         provider.add_span_processor(
