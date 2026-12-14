@@ -69,6 +69,34 @@ def test_semantic_operation_span_uses_safe_metadata_only(monkeypatch):
     provider.shutdown()
 
 
+def test_semantic_operation_span_sanitizes_exception_telemetry(monkeypatch):
+    from opentelemetry.sdk.trace import StatusCode, TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from app.tracing import traced_operation
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr("app.tracing.trace.get_tracer", provider.get_tracer)
+
+    @traced_operation("cortex.rag.sensitive_failure")
+    def operation():
+        raise RuntimeError("private document fragment")
+
+    with pytest.raises(RuntimeError, match="private document fragment"):
+        operation()
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    span = spans[0]
+    assert span.status.status_code is StatusCode.ERROR
+    assert not span.events
+    assert "private document fragment" not in str(span.attributes)
+    provider.shutdown()
+
+
 def test_w3c_trace_context_propagates_parent_and_restores_context():
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -112,7 +140,6 @@ def test_w3c_trace_context_does_not_propagate_baggage_or_payload():
     assert "authorization" not in result
     assert "payload" not in result
     assert "baggage" not in result
-
 
 
 @pytest.mark.parametrize(
