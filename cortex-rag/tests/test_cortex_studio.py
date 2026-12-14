@@ -141,3 +141,30 @@ def test_studio_ui_exposes_client_side_trace_filters():
     assert 'id="statusFilter"' in response.text
     assert "Nenhuma execução corresponde aos filtros." in response.text
     assert "t.root_trace_name,t.root_service_name,t.trace_id" in response.text
+
+
+def test_studio_metrics_endpoint_requires_api_key():
+    settings.api_access_token = API_KEY
+    response = TestClient(app).get("/studio/metrics")
+    assert response.status_code == 401
+
+
+def test_studio_metrics_endpoint_returns_process_local_snapshot():
+    settings.api_access_token = API_KEY
+    response = TestClient(app).get("/studio/metrics", headers={"X-API-Key": API_KEY})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["scope"] == "process_local"
+    assert "request_count" in body
+    assert "latency_ms" in body
+    assert "upstream_retries" in body
+
+
+def test_studio_ui_exposes_authenticated_operational_metrics_and_log_correlation():
+    response = TestClient(app).get("/studio/ui")
+    assert response.status_code == 200
+    assert 'id="requestMetric"' in response.text
+    assert 'id="errorRateMetric"' in response.text
+    assert 'id="p95Metric"' in response.text
+    assert 'fetch("/studio/metrics"' in response.text
+    assert 's.span_id' in response.text

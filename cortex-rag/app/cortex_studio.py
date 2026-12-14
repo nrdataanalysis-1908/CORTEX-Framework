@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import settings
 from app.security import require_api_key
+from app.observability import metrics_snapshot
 
 router = APIRouter(
     prefix="/studio",
@@ -132,6 +133,12 @@ def _flatten_spans(payload: dict[str, Any], trace_id: str) -> list[dict[str, Any
 
     _add_span_depths(spans)
     return spans
+
+
+@router.get("/metrics")
+def studio_metrics() -> dict[str, Any]:
+    """Expose process-local operational metrics to authenticated Studio users."""
+    return metrics_snapshot()
 
 
 @router.get("/traces")

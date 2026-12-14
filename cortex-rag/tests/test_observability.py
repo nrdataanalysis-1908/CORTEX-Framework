@@ -19,3 +19,30 @@ def test_error_rate_counts_server_errors():
     after = metrics_snapshot()
 
     assert after["server_error_count"] == before["server_error_count"] + 1
+
+
+def test_request_logs_include_active_trace_and_span_ids(caplog):
+    from opentelemetry import trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+
+    caplog.set_level("INFO", logger="cortex.request")
+    span = NonRecordingSpan(SpanContext(
+        trace_id=0x0123456789abcdef0123456789abcdef,
+        span_id=0x0123456789abcdef,
+        is_remote=False,
+        trace_flags=TraceFlags.SAMPLED,
+    ))
+    with trace.use_span(span, end_on_exit=False):
+        record_request("GET", "/health", 200, 1.25, "correlated-request")
+
+    record = next(item for item in reversed(caplog.records) if item.getMessage() == "http_request")
+    assert record.trace_id == "0123456789abcdef0123456789abcdef"
+    assert record.span_id == "0123456789abcdef"
+    assert record.request_id == "correlated-request"
+
+    import json
+    from app.main import JsonFormatter
+
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["trace_id"] == "0123456789abcdef0123456789abcdef"
+    assert payload["span_id"] == "0123456789abcdef"

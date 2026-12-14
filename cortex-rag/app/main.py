@@ -38,7 +38,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field in ("method", "path", "status_code", "duration_ms", "request_id"):
+        for field in ("method", "path", "status_code", "duration_ms", "request_id", "trace_id", "span_id"):
             if hasattr(record, field):
                 payload[field] = getattr(record, field)
         return json.dumps(payload, ensure_ascii=False)
