@@ -36,19 +36,36 @@ def main() -> int:
         if len(data) > 15 * 1024 * 1024:
             raise ValueError("Arquivo excede o limite de 15 MB.")
 
+        from opentelemetry import trace
+
+        from app.tracing import (
+            attach_trace_context,
+            configure_worker_tracing,
+            detach_trace_context,
+        )
         from app.upload_validation import extract_validated_text
 
-        text, safe_filename = extract_validated_text(
-            metadata["filename"],
-            data,
-            metadata.get("content_type"),
-        )
-        json.dump(
-            {"text": text, "filename": safe_filename},
-            sys.stdout,
-            ensure_ascii=False,
-        )
-        return 0
+        provider = configure_worker_tracing()
+        token = attach_trace_context(metadata.get("trace_context", {}))
+        try:
+            tracer = trace.get_tracer("cortex.pdf_worker")
+            with tracer.start_as_current_span("cortex.pdf.extract") as span:
+                span.set_attribute("cortex.pdf.input_bytes", len(data))
+                text, safe_filename = extract_validated_text(
+                    metadata["filename"],
+                    data,
+                    metadata.get("content_type"),
+                )
+                span.set_attribute("cortex.pdf.output_chars", len(text))
+            json.dump(
+                {"text": text, "filename": safe_filename},
+                sys.stdout,
+                ensure_ascii=False,
+            )
+            return 0
+        finally:
+            detach_trace_context(token)
+            provider.shutdown()
     except ValueError as exc:
         json.dump({"error": str(exc), "error_type": "ValueError"}, sys.stdout, ensure_ascii=False)
         return 2
