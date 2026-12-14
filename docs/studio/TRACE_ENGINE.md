@@ -76,3 +76,18 @@ This foundation is not a LangSmith replacement yet. It supplies standardized
 instrumentation, not a complete trace query API, agent graph editor, or replay
 engine. Those capabilities will be delivered incrementally and validated
 independently.
+
+
+## Isolated PDF worker propagation
+
+PDF extraction runs in a separate Python process. The API injects the active
+W3C context into the bounded worker metadata header; the child process attaches
+that remote context before creating the `cortex.pdf.extract` span. The worker
+uses its own `cortex-pdf-worker` resource identity and OTLP exporter, then
+flushes and shuts down its provider before exiting.
+
+Only `traceparent` and `tracestate` are propagated. The PDF bytes remain on
+stdin and are never copied into trace attributes. The worker records only
+bounded operational metadata such as input byte count and extracted character
+count. If OTLP export is not configured, the worker still executes safely but
+does not export spans.
