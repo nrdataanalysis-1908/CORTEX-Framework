@@ -133,8 +133,9 @@ def inject_trace_context(
 ) -> MutableMapping[str, str]:
     """Inject W3C trace context into a transport carrier.
 
-    Only traceparent and tracestate are propagated; baggage and application
-    payloads are deliberately excluded.
+    Only traceparent and tracestate are propagated. Existing carrier entries
+    are cleared so unrelated headers, baggage, and application payloads cannot
+    cross the process boundary.
     """
     target = carrier if carrier is not None else {}
     target.clear()
