@@ -71,6 +71,33 @@ def configure_tracing(app: FastAPI) -> None:
     PsycopgInstrumentor().instrument()
 
 
+def configure_worker_tracing() -> TracerProvider:
+    """Configure an independent provider inside the isolated PDF process."""
+    provider = TracerProvider(
+        sampler=build_trace_sampler(),
+        resource=Resource.create(
+            {
+                "service.name": "cortex-pdf-worker",
+                "service.version": os.getenv("CORTEX_SERVICE_VERSION", "unknown"),
+            }
+        ),
+    )
+    export_endpoint = os.getenv(
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+    ) or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    if export_endpoint:
+        resolved_endpoint = (
+            export_endpoint
+            if export_endpoint.rstrip("/").endswith("/v1/traces")
+            else f"{export_endpoint.rstrip('/')}/v1/traces"
+        )
+        provider.add_span_processor(
+            BatchSpanProcessor(OTLPSpanExporter(endpoint=resolved_endpoint))
+        )
+    trace.set_tracer_provider(provider)
+    return provider
+
+
 F = TypeVar("F", bound=Callable[..., Any])
 
 
