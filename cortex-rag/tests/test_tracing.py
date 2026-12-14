@@ -100,7 +100,11 @@ def test_w3c_trace_context_propagates_parent_and_restores_context():
 
 
 def test_w3c_trace_context_does_not_propagate_baggage_or_payload():
-    carrier = {"authorization": "secret-token", "payload": "private document text"}
+    carrier = {
+        "authorization": "secret-token",
+        "payload": "private document text",
+        "baggage": "tenant=private",
+    }
 
     result = inject_trace_context(carrier)
 
