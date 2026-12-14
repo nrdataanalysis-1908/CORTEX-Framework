@@ -29,7 +29,7 @@ def main() -> int:
     try:
         _apply_posix_limits()
         header = sys.stdin.buffer.readline(8193)
-        if not header or len(header) > 8192 or not header.endswith(b"\\n"):
+        if not header or len(header) > 8192 or not header.endswith(b"\n"):
             raise ValueError("Metadados do arquivo ausentes ou inválidos.")
         metadata = json.loads(header.decode("utf-8"))
         data = sys.stdin.buffer.read(15 * 1024 * 1024 + 1)
