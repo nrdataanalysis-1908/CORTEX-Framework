@@ -62,11 +62,13 @@ class _SanitizedOTLPHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         sanitized = _sanitized_record(record)
-        attributes = {
-            field: getattr(record, field)
-            for field in _ALLOWED_FIELDS
-            if isinstance(getattr(record, field, None), (str, int, float, bool))
-        }
+        attributes = {}
+        for field in _ALLOWED_FIELDS:
+            value = getattr(record, field, None)
+            if isinstance(value, str):
+                attributes[field] = value[:256]
+            elif isinstance(value, (int, float, bool)):
+                attributes[field] = value
         if record.levelno >= logging.CRITICAL:
             severity = SeverityNumber.FATAL
         elif record.levelno >= logging.ERROR:
