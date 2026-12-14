@@ -137,6 +137,7 @@ def inject_trace_context(
     payloads are deliberately excluded.
     """
     target = carrier if carrier is not None else {}
+    target.clear()
     _W3C_TRACE_CONTEXT.inject(target)
     return target
 
