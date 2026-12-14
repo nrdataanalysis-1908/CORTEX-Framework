@@ -7,10 +7,10 @@ import logging
 import os
 from typing import Any
 
-from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.instrumentation.logging.handler import LoggingHandler
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+from opentelemetry.logs import SeverityNumber
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 
 _ALLOWED_FIELDS = {
@@ -55,9 +55,40 @@ def _sanitized_record(record: logging.LogRecord) -> logging.LogRecord:
     return sanitized
 
 
-class _SanitizedOTLPHandler(LoggingHandler):
+class _SanitizedOTLPHandler(logging.Handler):
+    def __init__(self, logger_provider: LoggerProvider) -> None:
+        super().__init__(level=logging.INFO)
+        self._logger_provider = logger_provider
+
     def emit(self, record: logging.LogRecord) -> None:
-        super().emit(_sanitized_record(record))
+        sanitized = _sanitized_record(record)
+        attributes = {
+            field: getattr(record, field)
+            for field in _ALLOWED_FIELDS
+            if isinstance(getattr(record, field, None), (str, int, float, bool))
+        }
+        if record.levelno >= logging.CRITICAL:
+            severity = SeverityNumber.FATAL
+        elif record.levelno >= logging.ERROR:
+            severity = SeverityNumber.ERROR
+        elif record.levelno >= logging.WARNING:
+            severity = SeverityNumber.WARN
+        elif record.levelno >= logging.INFO:
+            severity = SeverityNumber.INFO
+        elif record.levelno >= logging.DEBUG:
+            severity = SeverityNumber.DEBUG
+        else:
+            severity = SeverityNumber.UNSPECIFIED
+        try:
+            self._logger_provider.get_logger(record.name).emit(
+                timestamp=int(record.created * 1_000_000_000),
+                severity_number=severity,
+                severity_text=record.levelname,
+                body=sanitized.getMessage(),
+                attributes=attributes,
+            )
+        except Exception:
+            logging.getLogger("cortex.otel_export").warning("otlp_log_export_failed")
 
 
 def configure_log_export(app) -> tuple[LoggerProvider, logging.Handler] | None:
