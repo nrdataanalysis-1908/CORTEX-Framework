@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     cortex_tempo_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
     cortex_loki_url: str = "http://localhost:3100"
     cortex_loki_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    cortex_loki_url: str = "http://localhost:3100"
+    cortex_loki_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
