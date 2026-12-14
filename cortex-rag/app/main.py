@@ -22,7 +22,6 @@ from app.resilience import BulkheadFullError, CircuitOpenError
 from app.pdf_isolation import PdfWorkerExecutionError, PdfWorkerTimeoutError
 from app.tracing import configure_tracing
 from app.log_export import configure_log_export, shutdown_log_export
-from app.log_export import configure_log_export, shutdown_log_export
 from app.cortex_studio import router as cortex_studio_router
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
