@@ -13,6 +13,7 @@ RUN python -m pip install --upgrade pip \
     && useradd --system --gid cortex --home-dir /nonexistent --no-create-home cortex
 
 COPY app ./app
+COPY evaluation ./evaluation
 
 USER cortex:cortex
 
