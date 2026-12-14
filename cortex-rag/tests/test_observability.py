@@ -35,7 +35,14 @@ def test_request_logs_include_active_trace_and_span_ids(caplog):
     with trace.use_span(span, end_on_exit=False):
         record_request("GET", "/health", 200, 1.25, "correlated-request")
 
-    record = next(item for item in reversed(caplog.records) if item.message == "http_request")
+    record = next(item for item in reversed(caplog.records) if item.getMessage() == "http_request")
     assert record.trace_id == "0123456789abcdef0123456789abcdef"
     assert record.span_id == "0123456789abcdef"
     assert record.request_id == "correlated-request"
+
+    import json
+    from app.main import JsonFormatter
+
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["trace_id"] == "0123456789abcdef0123456789abcdef"
+    assert payload["span_id"] == "0123456789abcdef"
