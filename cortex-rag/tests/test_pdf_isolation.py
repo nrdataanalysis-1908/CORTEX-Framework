@@ -254,3 +254,80 @@ def test_real_pdf_subprocess_exports_span_with_api_parent_trace_id(monkeypatch):
     assert dict((item.key, item.value.string_value) for item in worker_resource.resource.attributes)[
         "service.name"
     ] == "cortex-pdf-worker"
+
+
+
+def test_real_pdf_subprocess_exports_sanitized_error_span(monkeypatch):
+    """Worker failures are visible as error spans without exception payloads."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    from opentelemetry import trace
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+        ExportTraceServiceRequest,
+        ExportTraceServiceResponse,
+    )
+    from opentelemetry.sdk.trace import TracerProvider
+
+    received = []
+
+    class OtlpReceiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = ExportTraceServiceRequest()
+            request.ParseFromString(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append(request)
+            response = ExportTraceServiceResponse().SerializeToString()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-protobuf")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), OtlpReceiver)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        f"http://127.0.0.1:{server.server_port}/v1/traces",
+    )
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER_ARG", "1.0")
+
+    api_provider = TracerProvider()
+    parent = api_provider.get_tracer("cortex.api.tests").start_span("api.upload")
+    expected_trace_id = parent.get_span_context().trace_id
+
+    try:
+        with trace.use_span(parent, end_on_exit=False):
+            with pytest.raises(ValueError, match="Nenhum texto extraível"):
+                pdf_isolation._run_pdf_worker(
+                    "blank.pdf", _make_pdf(), "application/pdf"
+                )
+    finally:
+        parent.end()
+        api_provider.shutdown()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    worker_spans = [
+        span
+        for request in received
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+        if span.name == "cortex.pdf.extract"
+    ]
+
+    assert len(worker_spans) == 1
+    span = worker_spans[0]
+    assert span.trace_id == expected_trace_id.to_bytes(16, "big")
+    assert span.status.code == 2  # OTLP STATUS_CODE_ERROR
+    assert not span.events
+    assert all(
+        "Nenhum texto extraível" not in item.value.string_value
+        for item in span.attributes
+        if item.value.WhichOneof("value") == "string_value"
+    )
