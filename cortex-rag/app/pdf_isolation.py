@@ -109,8 +109,14 @@ def _run_pdf_worker(filename: str, data: bytes, content_type: str | None) -> tup
     if len(data) > MAX_PDF_WORKER_INPUT_BYTES:
         raise ValueError("Arquivo excede o limite de 15 MB.")
 
+    from app.tracing import inject_trace_context
+
     metadata = json.dumps(
-        {"filename": filename, "content_type": content_type},
+        {
+            "filename": filename,
+            "content_type": content_type,
+            "trace_context": inject_trace_context(),
+        },
         ensure_ascii=False,
     ).encode("utf-8")
     if len(metadata) > _MAX_METADATA_BYTES:

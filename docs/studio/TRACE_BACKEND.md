@@ -50,3 +50,18 @@ This increment provides trace collection, local persistence, and a UI through
 Grafana Explore. It does not yet provide the custom CORTEX Studio frontend,
 LangGraph graph visualization, run replay, evaluation workflows, or a
 multi-tenant trace authorization model.
+
+
+## Trace sampling
+
+The API uses a parent-based sampler. Root traces are sampled according to
+`OTEL_TRACES_SAMPLER_ARG`, a numeric ratio from `0.0` to `1.0` (default
+`1.0`). A ratio of `1.0` records every root trace; `0.0` disables root
+sampling. Child spans preserve the sampling decision inherited from their
+parent, keeping each distributed trace coherent.
+
+Set the variable in the API environment to reduce telemetry volume in
+higher-throughput deployments. Invalid values fail during tracing
+initialization instead of silently applying an unintended sampling rate.
+Sampling reduces exported trace volume; it does not replace privacy controls,
+retention limits, or access control.
