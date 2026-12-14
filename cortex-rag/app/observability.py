@@ -4,6 +4,8 @@ from collections import deque
 
 from opentelemetry import trace
 
+from opentelemetry import trace
+
 logger = logging.getLogger("cortex.request")
 _lock = threading.Lock()
 _request_count = 0
@@ -63,7 +65,7 @@ def record_retry_exhausted(operation: str, attempts: int) -> None:
     global _retry_exhausted_count
     with _lock:
         _retry_exhausted_count += 1
-    logger.error("upstream_retry_exhausted", extra={"operation": operation, "attempts": attempts})
+    logger.error("upstream_retry_exhausted", extra={"operation": operation, "attempts": attempts, **_trace_correlation_fields()})
 
 
 def record_permanent_failure(operation: str) -> None:
