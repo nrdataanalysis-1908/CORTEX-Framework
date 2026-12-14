@@ -141,3 +141,13 @@ def test_studio_ui_exposes_client_side_trace_filters():
     assert 'id="statusFilter"' in response.text
     assert "Nenhuma execução corresponde aos filtros." in response.text
     assert "t.root_trace_name,t.root_service_name,t.trace_id" in response.text
+
+
+def test_studio_ui_renders_shared_time_axis_for_waterfall():
+    response = TestClient(app).get("/studio/ui")
+    assert response.status_code == 200
+    assert "waterfall-axis" in response.text
+    assert "relativeStartMs" in response.text
+    assert "BigInt(s.start_time_unix_nano)" in response.text
+    assert 'aria-label","Escala temporal compartilhada do trace"' in response.text
+    assert 'fill.style.left=startPercent+"%"' in response.text
