@@ -112,3 +112,31 @@ def test_w3c_trace_context_does_not_propagate_baggage_or_payload():
     assert "authorization" not in result
     assert "payload" not in result
     assert "baggage" not in result
+
+
+
+@pytest.mark.parametrize(
+    ("signal_endpoint", "generic_endpoint", "expected"),
+    [
+        ("https://collector.example/custom/traces", None, "https://collector.example/custom/traces"),
+        (None, "https://collector.example", "https://collector.example/v1/traces"),
+    ],
+)
+def test_otlp_endpoint_resolution_respects_signal_specific_endpoint(
+    monkeypatch, signal_endpoint, generic_endpoint, expected
+):
+    from unittest.mock import patch
+
+    from app.tracing import build_tracer_provider
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    if signal_endpoint:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", signal_endpoint)
+    if generic_endpoint:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", generic_endpoint)
+
+    with patch("app.tracing.OTLPSpanExporter") as exporter:
+        provider = build_tracer_provider(FastAPI(version="test"))
+        assert exporter.call_args.kwargs["endpoint"] == expected
+        provider.shutdown()
