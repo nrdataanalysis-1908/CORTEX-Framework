@@ -131,3 +131,42 @@ def test_worker_process_applies_cpu_and_address_space_limits(monkeypatch):
     assert [kind for kind, _ in calls] == [resource.RLIMIT_AS, resource.RLIMIT_CPU]
     assert calls[0][1][0] == pdf_isolation.PDF_WORKER_MEMORY_BYTES
     assert calls[1][1][0] == pdf_isolation.PDF_WORKER_CPU_SECONDS
+
+
+def test_pdf_worker_receives_only_w3c_trace_context(monkeypatch):
+    import json
+
+    carrier = {
+        "traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+        "tracestate": "vendor=value",
+    }
+    monkeypatch.setattr("app.tracing.inject_trace_context", lambda: carrier)
+
+    class FakeProcess:
+        returncode = 0
+
+        def __init__(self):
+            self.payload = None
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+        def communicate(self, input=None, timeout=None):
+            self.payload = input
+            return b'{"text":"extracted","filename":"sample.pdf"}', b""
+
+    child = FakeProcess()
+    monkeypatch.setattr(pdf_isolation.subprocess, "Popen", lambda *args, **kwargs: child)
+    monkeypatch.setattr(pdf_isolation, "_windows_job", lambda process: (None, None))
+
+    assert pdf_isolation._run_pdf_worker(
+        "sample.pdf", b"%PDF-test", "application/pdf"
+    ) == ("extracted", "sample.pdf")
+
+    metadata = json.loads(child.payload.split(b"\\n", 1)[0])
+    assert metadata["trace_context"] == carrier
+    assert set(metadata["trace_context"]) <= {"traceparent", "tracestate"}
+    assert "baggage" not in metadata["trace_context"]
