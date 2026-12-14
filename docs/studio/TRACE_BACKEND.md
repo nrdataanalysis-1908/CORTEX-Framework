@@ -6,14 +6,15 @@
 - OpenTelemetry Collector receives OTLP, applies a bounded memory limiter and
   batches spans before forwarding them to Tempo.
 - Grafana Tempo stores trace blocks on the persistent local Docker volume.
-- Grafana is provisioned with Tempo as its default data source.
+- Grafana is provisioned with Tempo as its default data source and Loki as the log data source.
+- The local OTLP Collector also accepts bounded operational logs and forwards them to Loki; see [LOG_BACKEND.md](LOG_BACKEND.md).
 
 ## Local access
 
 After starting the Compose stack:
 
 - Grafana: http://localhost:3000
-- Grafana Explore: select the `CORTEX Tempo` data source and query traces.
+- Grafana Explore: select the `CORTEX Tempo` data source and query traces, or `CORTEX Loki` to inspect operational logs.
 - Tempo HTTP API is exposed on localhost only at `http://localhost:3200` for readiness and local diagnostics.
 - Collector OTLP/HTTP receiver remains internal to the Compose network; its health endpoint is bound to localhost at `http://localhost:13133`.
 
