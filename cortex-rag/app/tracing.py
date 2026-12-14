@@ -14,7 +14,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import TracerProvider, Status, StatusCode
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -105,7 +105,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 def traced_operation(name: str):
-    """Create a stable semantic span without recording function arguments."""
+    """Create a stable semantic span without recording arguments or exception payloads."""
     if not name.startswith("cortex."):
         raise ValueError("CORTEX operation spans must use the cortex. namespace.")
 
@@ -113,9 +113,18 @@ def traced_operation(name: str):
         @wraps(function)
         def wrapped(*args, **kwargs):
             tracer = trace.get_tracer("cortex.rag")
-            with tracer.start_as_current_span(name) as span:
+            with tracer.start_as_current_span(
+                name,
+                record_exception=False,
+                set_status_on_exception=False,
+            ) as span:
                 span.set_attribute("cortex.operation", name)
-                return function(*args, **kwargs)
+                try:
+                    return function(*args, **kwargs)
+                except Exception as exc:
+                    # Exception messages and stack traces may contain user or provider data.
+                    span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    raise
 
         return wrapped  # type: ignore[return-value]
 
