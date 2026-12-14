@@ -27,7 +27,6 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     try:
-        _apply_posix_limits()
         header = sys.stdin.buffer.readline(8193)
         if not header or len(header) > 8192 or not header.endswith(b"\n"):
             raise ValueError("Metadados do arquivo ausentes ou inválidos.")
@@ -51,6 +50,7 @@ def main() -> int:
             tracer = trace.get_tracer("cortex.pdf_worker")
             with tracer.start_as_current_span("cortex.pdf.extract") as span:
                 span.set_attribute("cortex.pdf.input_bytes", len(data))
+                _apply_posix_limits()
                 text, safe_filename = extract_validated_text(
                     metadata["filename"],
                     data,
