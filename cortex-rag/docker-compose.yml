@@ -28,11 +28,14 @@ services:
       OTEL_SERVICE_NAME: cortex-rag
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       CORTEX_TEMPO_URL: http://tempo:3200
+      CORTEX_LOKI_URL: http://loki:3100
     ports:
       - "${CORTEX_API_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
+      otel-collector:
+        condition: service_started
     init: true
     read_only: true
     tmpfs:
@@ -70,6 +73,24 @@ services:
     pids_limit: 128
     restart: unless-stopped
 
+  loki:
+    image: grafana/loki:3.7.0
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/loki.yaml:ro
+      - cortex_loki_data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3100/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
   otel-collector:
     image: otel/opentelemetry-collector:0.165.0
     command: ["--config=/etc/otelcol/config.yaml"]
@@ -79,6 +100,7 @@ services:
       - "127.0.0.1:13133:13133"
     depends_on:
       - tempo
+      - loki
     mem_limit: 384m
     cpus: 0.5
     pids_limit: 64
@@ -97,6 +119,7 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
       - tempo
+      - loki
     mem_limit: 512m
     cpus: 0.75
     pids_limit: 128
@@ -105,4 +128,5 @@ services:
 volumes:
   cortex_pgdata:
   cortex_tempo_data:
+  cortex_loki_data:
   cortex_grafana_data:
