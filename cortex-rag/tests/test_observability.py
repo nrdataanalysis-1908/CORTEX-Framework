@@ -19,3 +19,20 @@ def test_error_rate_counts_server_errors():
     after = metrics_snapshot()
 
     assert after["server_error_count"] == before["server_error_count"] + 1
+
+
+def test_http_request_logs_capture_the_active_server_span(caplog):
+    import re
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    caplog.set_level("INFO", logger="cortex.request")
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 200
+    record = next(
+        item for item in reversed(caplog.records)
+        if item.getMessage() == "http_request" and getattr(item, "path", None) == "/health"
+    )
+    assert re.fullmatch(r"[0-9a-f]{32}", record.trace_id)
+    assert re.fullmatch(r"[0-9a-f]{16}", record.span_id)
