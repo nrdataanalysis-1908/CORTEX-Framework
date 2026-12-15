@@ -13,23 +13,34 @@ _retry_permanent_failure_count = 0
 _recent_durations_ms = deque(maxlen=10_000)
 
 
-def record_request(method: str, path: str, status_code: int, duration_ms: float, request_id: str) -> None:
+def record_request(
+    method: str,
+    path: str,
+    status_code: int,
+    duration_ms: float,
+    request_id: str,
+    *,
+    trace_id: str | None = None,
+    span_id: str | None = None,
+) -> None:
     global _request_count, _error_count
     with _lock:
         _request_count += 1
         if status_code >= 500:
             _error_count += 1
         _recent_durations_ms.append(duration_ms)
-    logger.info(
-        "http_request",
-        extra={
-            "method": method,
-            "path": path,
-            "status_code": status_code,
-            "duration_ms": round(duration_ms, 3),
-            "request_id": request_id,
-        },
-    )
+
+    fields = {
+        "method": method,
+        "path": path,
+        "status_code": status_code,
+        "duration_ms": round(duration_ms, 3),
+        "request_id": request_id,
+    }
+    if trace_id and span_id:
+        fields["trace_id"] = trace_id
+        fields["span_id"] = span_id
+    logger.info("http_request", extra=fields)
 
 
 def record_retry_attempt(operation: str, attempt: int, delay_seconds: float) -> None:
