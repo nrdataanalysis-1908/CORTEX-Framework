@@ -45,7 +45,7 @@ def test_otlp_handler_emits_only_sanitized_body_and_allowlisted_attributes():
             return self.logger
 
     provider = FakeProvider()
-    handler = _SanitizedOTLPHandler(provider)
+    handler = _SanitizedOTLPHandler(logger_provider=provider)
     record = logging.LogRecord(
         "cortex.request", logging.INFO, __file__, 1, "http_request", (), None, "test"
     )
