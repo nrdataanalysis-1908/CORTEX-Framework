@@ -12,6 +12,7 @@ from fastapi import Depends
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from opentelemetry import trace
 
 from app.db import check_database, init_db
 from app.observability import metrics_snapshot, record_request
@@ -38,7 +39,10 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field in ("method", "path", "status_code", "duration_ms", "request_id"):
+        for field in (
+            "method", "path", "status_code", "duration_ms", "request_id",
+            "trace_id", "span_id",
+        ):
             if hasattr(record, field):
                 payload[field] = getattr(record, field)
         return json.dumps(payload, ensure_ascii=False)
@@ -92,9 +96,18 @@ def _resolve_request_id(candidate: str | None) -> str:
     return str(uuid.uuid4())
 
 
+def _current_trace_ids() -> tuple[str | None, str | None]:
+    """Return W3C trace identifiers only; never serialize span attributes."""
+    span_context = trace.get_current_span().get_span_context()
+    if not span_context.is_valid:
+        return None, None
+    return f"{span_context.trace_id:032x}", f"{span_context.span_id:016x}"
+
+
 @app.middleware("http")
 async def request_observability(request: Request, call_next):
     request_id = _resolve_request_id(request.headers.get("X-Request-ID"))
+    trace_id, span_id = _current_trace_ids()
     started = perf_counter()
     status_code = 500
     try:
@@ -104,10 +117,14 @@ async def request_observability(request: Request, call_next):
         record_request(
             request.method, request.url.path, status_code,
             (perf_counter() - started) * 1000, request_id,
+            trace_id=trace_id, span_id=span_id,
         )
         raise
     duration_ms = (perf_counter() - started) * 1000
-    record_request(request.method, request.url.path, status_code, duration_ms, request_id)
+    record_request(
+        request.method, request.url.path, status_code, duration_ms, request_id,
+        trace_id=trace_id, span_id=span_id,
+    )
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Process-Time-Ms"] = f"{duration_ms:.3f}"
     return response
