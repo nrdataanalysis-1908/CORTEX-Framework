@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from time import perf_counter
 
 from openai import OpenAI
 
@@ -12,6 +13,7 @@ from app.observability import (
     record_retry_attempt,
     record_retry_exhausted,
     record_retry_recovered,
+    record_ai_call,
 )
 from app.pdf_isolation import extract_validated_text_isolated
 from evaluation.groundedness import validate_groundedness_result
@@ -48,7 +50,18 @@ def _call_openai(operation: str, call, *, isolated: bool = False):
 
     def execute_attempt():
         # Acquire capacity only for the network attempt, never during retry backoff.
-        return bulkhead.call(call)
+        model = settings.embedding_model if operation.startswith("embeddings.") else settings.chat_model
+        started = perf_counter()
+        try:
+            response = bulkhead.call(call)
+        except BulkheadFullError:
+            # Local admission rejection is not a provider request or provider failure.
+            raise
+        except Exception:
+            record_ai_call(operation, model, (perf_counter() - started) * 1000, failed=True)
+            raise
+        record_ai_call(operation, model, (perf_counter() - started) * 1000, response=response)
+        return response
 
     def execute_with_retry():
         return retry_call(
