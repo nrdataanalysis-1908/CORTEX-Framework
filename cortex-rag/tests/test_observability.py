@@ -1,3 +1,9 @@
+import logging
+import re
+
+from fastapi.testclient import TestClient
+
+from app.main import app
 from app.observability import metrics_snapshot, record_request
 
 
@@ -19,3 +25,33 @@ def test_error_rate_counts_server_errors():
     after = metrics_snapshot()
 
     assert after["server_error_count"] == before["server_error_count"] + 1
+
+
+def test_http_request_log_contains_trace_correlation(caplog):
+    with caplog.at_level(logging.INFO, logger="cortex.request"):
+        response = TestClient(app).get("/health")
+
+    assert response.status_code == 200
+    record = next(
+        item for item in reversed(caplog.records)
+        if item.name == "cortex.request" and item.getMessage() == "http_request"
+    )
+    assert re.fullmatch(r"[0-9a-f]{32}", record.trace_id)
+    assert re.fullmatch(r"[0-9a-f]{16}", record.span_id)
+    assert record.request_id == response.headers["X-Request-ID"]
+    assert not any(
+        field in record.__dict__
+        for field in ("question", "prompt", "document", "authorization", "api_key")
+    )
+
+
+def test_record_request_omits_trace_fields_when_context_is_absent(caplog):
+    with caplog.at_level(logging.INFO, logger="cortex.request"):
+        record_request("GET", "/health", 200, 1.0, "request-without-trace")
+
+    record = next(
+        item for item in reversed(caplog.records)
+        if item.name == "cortex.request" and item.request_id == "request-without-trace"
+    )
+    assert not hasattr(record, "trace_id")
+    assert not hasattr(record, "span_id")
