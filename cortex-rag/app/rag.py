@@ -54,6 +54,9 @@ def _call_openai(operation: str, call, *, isolated: bool = False):
         started = perf_counter()
         try:
             response = bulkhead.call(call)
+        except BulkheadFullError:
+            # Local admission rejection is not a provider request or provider failure.
+            raise
         except Exception:
             record_ai_call(operation, model, (perf_counter() - started) * 1000, failed=True)
             raise
