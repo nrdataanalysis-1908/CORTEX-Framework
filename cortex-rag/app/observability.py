@@ -14,6 +14,8 @@ _retry_permanent_failure_count = 0
 _recent_durations_ms = deque(maxlen=10_000)
 _recent_requests = deque(maxlen=10_000)
 _WINDOW_SECONDS = 300.0
+_ai_lock = threading.Lock()
+_ai_metrics = {}
 
 
 def record_request(
@@ -153,3 +155,63 @@ def metrics_snapshot() -> dict:
         },
         "note": "Métricas em memória do processo; reiniciam com a aplicação e não substituem monitoramento distribuído.",
     }
+
+
+_AI_OPERATIONS = {
+    "embeddings.create",
+    "chat.completions.create",
+    "chat.completions.groundedness",
+}
+
+
+def record_ai_call(
+    operation: str,
+    model: str,
+    duration_ms: float,
+    *,
+    response=None,
+    failed: bool = False,
+) -> None:
+    """Record bounded AI request telemetry; never retain prompts or completions."""
+    if operation not in _AI_OPERATIONS:
+        return
+    usage = getattr(response, "usage", None)
+    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+    completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+    total_tokens = int(getattr(usage, "total_tokens", 0) or 0)
+    # Some embedding SDK responses expose prompt_tokens and total_tokens only.
+    key = (operation, model[:80])
+    with _ai_lock:
+        item = _ai_metrics.setdefault(key, {
+            "request_count": 0, "error_count": 0, "duration_total_ms": 0.0,
+            "duration_max_ms": 0.0, "prompt_tokens": 0,
+            "completion_tokens": 0, "total_tokens": 0,
+            "usage_sample_count": 0,
+        })
+        item["request_count"] += 1
+        item["error_count"] += int(failed)
+        item["duration_total_ms"] += max(0.0, duration_ms)
+        item["duration_max_ms"] = max(item["duration_max_ms"], max(0.0, duration_ms))
+        item["prompt_tokens"] += max(0, prompt_tokens)
+        item["completion_tokens"] += max(0, completion_tokens)
+        item["total_tokens"] += max(0, total_tokens)
+        item["usage_sample_count"] += int(usage is not None)
+
+
+def ai_metrics_snapshot() -> list[dict]:
+    """Return aggregate model/operation telemetry without request-level data."""
+    with _ai_lock:
+        return [
+            {
+                "operation": operation,
+                "model": model,
+                **{
+                    key: round(value, 3) if key in {"duration_total_ms", "duration_max_ms"} else value
+                    for key, value in metrics.items()
+                },
+                "average_duration_ms": round(
+                    metrics["duration_total_ms"] / metrics["request_count"], 3
+                ) if metrics["request_count"] else 0.0,
+            }
+            for (operation, model), metrics in sorted(_ai_metrics.items())
+        ]
