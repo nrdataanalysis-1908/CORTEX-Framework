@@ -21,6 +21,7 @@ from app.request_limits import RequestBodyLimitMiddleware
 from app.resilience import BulkheadFullError, CircuitOpenError
 from app.pdf_isolation import PdfWorkerExecutionError, PdfWorkerTimeoutError
 from app.tracing import configure_tracing
+from app.log_export import configure_log_export, shutdown_log_export
 from app.cortex_studio import router as cortex_studio_router
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -38,7 +39,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for field in ("method", "path", "status_code", "duration_ms", "request_id"):
+        for field in ("method", "path", "status_code", "duration_ms", "request_id", "trace_id", "span_id"):
             if hasattr(record, field):
                 payload[field] = getattr(record, field)
         return json.dumps(payload, ensure_ascii=False)
@@ -56,7 +57,10 @@ async def lifespan(_: FastAPI):
     except psycopg.Error:
         # Keep the process alive so liveness remains observable during DB outages.
         logger.exception("database_initialization_failed")
-    yield
+    try:
+        yield
+    finally:
+        shutdown_log_export(_otel_log_export)
 
 
 app = FastAPI(
@@ -70,7 +74,6 @@ app.add_middleware(
     max_body_bytes=MAX_REQUEST_BODY_BYTES,
     protected_path="/documents",
 )
-configure_tracing(app)
 app.include_router(cortex_studio_router)
 
 
@@ -111,6 +114,12 @@ async def request_observability(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Process-Time-Ms"] = f"{duration_ms:.3f}"
     return response
+
+
+# Keep OpenTelemetry outermost so its active span context is available to the
+# request-observability middleware and its structured log record.
+configure_tracing(app)
+_otel_log_export = configure_log_export(app)
 
 
 class QuestionRequest(BaseModel):

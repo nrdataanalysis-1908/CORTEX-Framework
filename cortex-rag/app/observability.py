@@ -2,6 +2,10 @@ import logging
 import threading
 from collections import deque
 
+from opentelemetry import trace
+
+from opentelemetry import trace
+
 logger = logging.getLogger("cortex.request")
 _lock = threading.Lock()
 _request_count = 0
@@ -11,6 +15,13 @@ _retry_recovered_count = 0
 _retry_exhausted_count = 0
 _retry_permanent_failure_count = 0
 _recent_durations_ms = deque(maxlen=10_000)
+
+
+def _trace_correlation_fields() -> dict[str, str]:
+    context = trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return {}
+    return {"trace_id": format(context.trace_id, "032x"), "span_id": format(context.span_id, "016x")}
 
 
 def record_request(method: str, path: str, status_code: int, duration_ms: float, request_id: str) -> None:
@@ -28,6 +39,7 @@ def record_request(method: str, path: str, status_code: int, duration_ms: float,
             "status_code": status_code,
             "duration_ms": round(duration_ms, 3),
             "request_id": request_id,
+            **_trace_correlation_fields(),
         },
     )
 
@@ -38,7 +50,7 @@ def record_retry_attempt(operation: str, attempt: int, delay_seconds: float) -> 
         _retry_attempt_count += 1
     logger.warning(
         "upstream_retry",
-        extra={"operation": operation, "attempt": attempt, "delay_seconds": round(delay_seconds, 4)},
+        extra={"operation": operation, "attempt": attempt, "delay_seconds": round(delay_seconds, 4), **_trace_correlation_fields()},
     )
 
 
@@ -46,21 +58,21 @@ def record_retry_recovered(operation: str, attempts: int) -> None:
     global _retry_recovered_count
     with _lock:
         _retry_recovered_count += 1
-    logger.info("upstream_retry_recovered", extra={"operation": operation, "attempts": attempts})
+    logger.info("upstream_retry_recovered", extra={"operation": operation, "attempts": attempts, **_trace_correlation_fields()})
 
 
 def record_retry_exhausted(operation: str, attempts: int) -> None:
     global _retry_exhausted_count
     with _lock:
         _retry_exhausted_count += 1
-    logger.error("upstream_retry_exhausted", extra={"operation": operation, "attempts": attempts})
+    logger.error("upstream_retry_exhausted", extra={"operation": operation, "attempts": attempts, **_trace_correlation_fields()})
 
 
 def record_permanent_failure(operation: str) -> None:
     global _retry_permanent_failure_count
     with _lock:
         _retry_permanent_failure_count += 1
-    logger.error("upstream_permanent_failure", extra={"operation": operation})
+    logger.error("upstream_permanent_failure", extra={"operation": operation, **_trace_correlation_fields()})
 
 
 def metrics_snapshot() -> dict:

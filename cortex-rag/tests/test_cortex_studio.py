@@ -141,3 +141,58 @@ def test_studio_ui_exposes_client_side_trace_filters():
     assert 'id="statusFilter"' in response.text
     assert "Nenhuma execução corresponde aos filtros." in response.text
     assert "t.root_trace_name,t.root_service_name,t.trace_id" in response.text
+
+
+def test_studio_trace_logs_require_api_key():
+    settings.api_access_token = API_KEY
+    response = TestClient(app).get(f"/studio/traces/{TRACE_ID}/logs")
+    assert response.status_code == 401
+
+
+def test_studio_trace_logs_query_loki_and_allowlist_fields(monkeypatch):
+    def handler(request):
+        assert request.url.path == "/loki/api/v1/query_range"
+        assert f'trace_id="{TRACE_ID}"' in request.url.params["query"]
+        return httpx.Response(200, json={
+            "status": "success",
+            "data": {"result": [{
+                "stream": {"service_name": "cortex-rag"},
+                "values": [[
+                    "1765750000000000000",
+                    '{"event":"http_request","level":"INFO","logger":"cortex.request",'
+                    f'"trace_id":"{TRACE_ID}","span_id":"abcdef0123456789",'
+                    '"request_id":"req-123","method":"POST","path":"/ask",'
+                    '"status_code":200,"duration_ms":12.5,"secret":"must-not-leak"}',
+                ]],
+            }]},
+        })
+
+    response = _client(monkeypatch, handler).get(
+        f"/studio/traces/{TRACE_ID}/logs", headers={"X-API-Key": API_KEY}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 1
+    assert body["logs"][0]["trace_id"] == TRACE_ID
+    assert body["logs"][0]["span_id"] == "abcdef0123456789"
+    assert body["logs"][0]["path"] == "/ask"
+    assert "secret" not in response.text
+    assert "must-not-leak" not in response.text
+
+
+def test_studio_trace_logs_reject_invalid_trace_id():
+    settings.api_access_token = API_KEY
+    response = TestClient(app).get(
+        "/studio/traces/not-a-trace/logs", headers={"X-API-Key": API_KEY}
+    )
+    assert response.status_code == 422
+
+
+def test_studio_trace_logs_maps_loki_failure_to_service_unavailable(monkeypatch):
+    def handler(request):
+        return httpx.Response(503)
+
+    response = _client(monkeypatch, handler).get(
+        f"/studio/traces/{TRACE_ID}/logs", headers={"X-API-Key": API_KEY}
+    )
+    assert response.status_code == 503
