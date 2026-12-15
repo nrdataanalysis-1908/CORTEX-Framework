@@ -162,6 +162,9 @@ def test_studio_metrics_endpoint_returns_sanitized_operational_snapshot():
     assert "latency_ms" in body
     assert "window_5m" in body
     assert "upstream_circuit_breaker" in body
+    assert "upstream_retries" in body
+    assert "upstream_bulkheads" in body
+    assert "groundedness_evaluator" in body
     assert "request_id" not in response.text
     assert "trace_id" not in response.text
     assert "prompt" not in response.text.lower()
