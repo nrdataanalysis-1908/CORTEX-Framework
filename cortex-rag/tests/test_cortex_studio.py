@@ -171,11 +171,17 @@ def test_studio_metrics_endpoint_returns_sanitized_operational_snapshot():
 def test_studio_ui_renders_operational_metrics_center():
     response = TestClient(app).get("/studio/ui")
     assert response.status_code == 200
-    assert 'aria-label="Operational Metrics Center"' in response.text
+    assert 'aria-label="AI Observability Dashboard"' in response.text
     assert 'id="mRequests"' in response.text
     assert 'id="mRps"' in response.text
     assert 'id="mErrorRate"' in response.text
     assert 'id="mP95"' in response.text
-    assert 'id="resilienceGrid"' in response.text
+    assert 'id="aiPipeline"' in response.text
+    assert 'id="chatCapacity"' in response.text
+    assert 'id="embeddingCapacity"' in response.text
+    assert 'id="groundednessCapacity"' in response.text
+    assert 'id="aiBreakers"' in response.text
+    assert 'id="retryRecovered"' in response.text
+    assert "AI OPERATIONS DASHBOARD" in response.text
     assert 'fetch("/studio/metrics"' in response.text
     assert 'setInterval(loadMetrics,30000)' in response.text
