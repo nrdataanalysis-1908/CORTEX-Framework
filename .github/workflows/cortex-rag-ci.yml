@@ -2,8 +2,6 @@ name: CORTEX RAG CI
 
 on:
   pull_request:
-    branches:
-      - main
     paths:
       - "cortex-rag/**"
       - ".github/workflows/cortex-rag-ci.yml"
