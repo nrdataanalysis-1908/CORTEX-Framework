@@ -56,8 +56,10 @@ def _sanitized_record(record: logging.LogRecord) -> logging.LogRecord:
 
 
 class _SanitizedOTLPHandler(logging.Handler):
-    def __init__(self, logger_provider: LoggerProvider) -> None:
-        super().__init__(level=logging.INFO)
+    def __init__(
+        self, level: int = logging.INFO, *, logger_provider: LoggerProvider
+    ) -> None:
+        super().__init__(level=level)
         self._logger_provider = logger_provider
 
     def emit(self, record: logging.LogRecord) -> None:
