@@ -143,6 +143,7 @@ def metrics_snapshot() -> dict:
                 "p99": percentile(recent_durations, 0.99),
             },
         },
+        "ai_metrics": ai_metrics_snapshot(),
         "upstream_retries": retry_metrics,
         "upstream_circuit_breaker": upstream_circuit_breaker.snapshot(),
         "upstream_bulkheads": {
