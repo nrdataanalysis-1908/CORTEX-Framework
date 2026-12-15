@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from collections import deque
 
 logger = logging.getLogger("cortex.request")
@@ -11,15 +12,26 @@ _retry_recovered_count = 0
 _retry_exhausted_count = 0
 _retry_permanent_failure_count = 0
 _recent_durations_ms = deque(maxlen=10_000)
+_recent_requests = deque(maxlen=10_000)
+_WINDOW_SECONDS = 300.0
 
 
-def record_request(method: str, path: str, status_code: int, duration_ms: float, request_id: str) -> None:
+def record_request(
+    method: str,
+    path: str,
+    status_code: int,
+    duration_ms: float,
+    request_id: str,
+) -> None:
     global _request_count, _error_count
+    recorded_at = time.monotonic()
     with _lock:
         _request_count += 1
         if status_code >= 500:
             _error_count += 1
         _recent_durations_ms.append(duration_ms)
+        _recent_requests.append((recorded_at, status_code, duration_ms))
+
     logger.info(
         "http_request",
         extra={
@@ -64,10 +76,15 @@ def record_permanent_failure(operation: str) -> None:
 
 
 def metrics_snapshot() -> dict:
+    now = time.monotonic()
     with _lock:
         durations = sorted(_recent_durations_ms)
         request_count = _request_count
         error_count = _error_count
+        recent = [
+            sample for sample in _recent_requests
+            if now - sample[0] <= _WINDOW_SECONDS
+        ]
         retry_metrics = {
             "attempt_count": _retry_attempt_count,
             "recovered_count": _retry_recovered_count,
@@ -80,6 +97,16 @@ def metrics_snapshot() -> dict:
             return None
         index = max(0, min(len(values) - 1, int((len(values) * quantile) + 0.999999) - 1))
         return round(values[index], 3)
+
+    recent_durations = sorted(sample[2] for sample in recent)
+    recent_errors = sum(1 for _, status, _ in recent if status >= 500)
+    if recent:
+        observed_window_seconds = min(
+            _WINDOW_SECONDS,
+            max(1.0, now - recent[0][0]),
+        )
+    else:
+        observed_window_seconds = 0.0
 
     from app.resilience import (
         chat_bulkhead,
@@ -99,6 +126,20 @@ def metrics_snapshot() -> dict:
             "p50": percentile(durations, 0.50),
             "p95": percentile(durations, 0.95),
             "p99": percentile(durations, 0.99),
+        },
+        "window_5m": {
+            "window_seconds": int(_WINDOW_SECONDS),
+            "observed_window_seconds": round(observed_window_seconds, 3),
+            "request_count": len(recent),
+            "server_error_count": recent_errors,
+            "server_error_rate": round(recent_errors / len(recent), 4) if recent else 0.0,
+            "requests_per_second": round(len(recent) / observed_window_seconds, 4) if observed_window_seconds else 0.0,
+            "latency_ms": {
+                "sample_count": len(recent_durations),
+                "p50": percentile(recent_durations, 0.50),
+                "p95": percentile(recent_durations, 0.95),
+                "p99": percentile(recent_durations, 0.99),
+            },
         },
         "upstream_retries": retry_metrics,
         "upstream_circuit_breaker": upstream_circuit_breaker.snapshot(),
