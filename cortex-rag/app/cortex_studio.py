@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import settings
 from app.security import require_api_key
+from app.observability import metrics_snapshot
 
 router = APIRouter(
     prefix="/studio",
@@ -168,3 +169,9 @@ async def get_trace(trace_id: str) -> dict[str, Any]:
     if not spans:
         raise HTTPException(status_code=404, detail="Trace não encontrado ou sem spans.")
     return {"trace_id": trace_id, "spans": spans, "span_count": len(spans)}
+
+
+@router.get("/metrics")
+async def get_metrics() -> dict[str, Any]:
+    """Return bounded process-local operational metrics; never expose request payloads."""
+    return metrics_snapshot()
